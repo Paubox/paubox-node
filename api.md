@@ -6,7 +6,7 @@ This document describes all public methods exposed by `paubox-node`.
 
 ## emailService
 
-Create a service instance to send email and manage dynamic templates.
+Create a service instance to send email, manage dynamic templates and use the [Marketing](#marketing) resources.
 
 ```javascript
 const pbMail = require('paubox-node');
@@ -141,6 +141,285 @@ List all dynamic templates for the account.
 **Returns:** `Promise<object[]>` — array of template summary objects.
 
 **Docs:** https://docs.paubox.com/email-api/dynamic-templates
+
+---
+
+### Marketing
+
+Marketing is part of the Paubox Email API. These methods live on `emailService`, use the same API key and `Authorization: Token token=<key>` header as the rest of `emailService`, and call `https://api.paubox.com/v1/email`. A key with the `email_api` or `marketing` scope works; there is no separate Marketing key.
+
+**Conventions**
+
+- Bodies are passed through as JSON with the API's own snake_case field names. Timestamps are RFC 3339 and ids are UUIDs.
+- Most creates and updates resolve to `{ object, id }`. Templates, template folders, suppressions, exports and contact imports are the exception: their creates and updates resolve to the full object (`createTemplate`, `updateTemplate`, `publishTemplate`, `duplicateTemplate` and `revertTemplate` to the template, `createTemplateFolder` and `updateTemplateFolder` to the folder, `createSuppression` to the suppression, `createExport` (`202`) to the export, `createContactImport` and `startContactImport` to the import). Deletes resolve to `{ object, id, deleted: true }`. Status actions (send, cancel, stop) resolve to the new status. `getSettings` and `updateSettings` resolve to the settings object.
+- `contact` arguments take a contact id or email address, `template` arguments take a template id or alias, `suppression` arguments take a suppression id or email address, and `getEvent` takes an event id or name. Every path argument is URL-encoded (a space becomes `%20`); an empty or non-string value, `.` or `..` is rejected before a request is made.
+- A method that takes a body rejects with `params is required and must be an object` when it is missing, `null` or an array.
+- `params` on list and metrics methods becomes the query string. `null` and `undefined` values are dropped, and arrays are sent comma-separated (`metrics: ['sent', 'opened']` becomes `metrics=sent,opened`).
+
+**Paging**
+
+List methods resolve to `{ object: 'list', has_more, data }`, newest first. Page with `limit` (1-100, default 20), `after` (the `id` of the last item you have, for the next page) and `before` (the `id` of the first item you have, for the previous page). Sending both `after` and `before` is a `422`.
+
+```javascript
+let page = await service.listContacts({ limit: 100 });
+while (page.has_more) {
+  page = await service.listContacts({ limit: 100, after: page.data[page.data.length - 1].id });
+}
+```
+
+**Errors**
+
+A non-2xx answer rejects with an `Error`; `error.status` is the HTTP status and `error.response` holds `status`, `statusText` and the raw `data`. The API answers in one of two formats:
+
+- `{ statusCode, name, message }`, for every Marketing resource and for non-auth errors on templates, template folders and suppressions. `error.message` is the API's `message` and `error.name` is its `name` (`missing_api_key`, `invalid_api_key`, `forbidden`, `not_found`, `conflict`, `validation_error`, `rate_limit_exceeded`, `internal_server_error` or `service_unavailable`). A bad key here is `403` with `name: 'invalid_api_key'`.
+- `{ errors: [{ code, title, details }] }`, for auth failures (a bad key or an inactive account) on templates, template folders and suppressions, which answer `401`. `error.name` and `error.title` are the first entry's `title` (`Invalid Access Token`), `error.message` and `error.details` are its `details`, and `error.code` is its `code`.
+
+Switch on `error.name` (or `error.status`); the message is for people and can change. The error carries no request configuration, so the API key cannot reach a logger that serializes it.
+
+```javascript
+try {
+  await service.createContact({ email: 'jane@example.com' });
+} catch (error) {
+  if (error.name === 'conflict') {
+    // the contact already exists
+  }
+}
+```
+
+#### Contacts
+
+| Method                                         | Request                                                                                                                       |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `listContacts(params)`                         | `GET /contacts`. `params`: `segment_id`, `search`, `deleted`, `status`, `limit`, `after`, `before`                            |
+| `createContact(params)`                        | `POST /contacts`. `params`: `email` (required), `first_name`, `last_name`, `unsubscribed`, `properties`, `segments`, `topics` |
+| `getContact(contact)`                          | `GET /contacts/{contact}`                                                                                                     |
+| `updateContact(contact, updates)`              | `PATCH /contacts/{contact}`. `updates`: `first_name`, `last_name`, `unsubscribed`, `properties`                               |
+| `deleteContact(contact)`                       | `DELETE /contacts/{contact}`. A soft delete, restorable for 30 days                                                           |
+| `restoreContact(contact)`                      | `POST /contacts/{contact}/restore`                                                                                            |
+| `listContactSegments(contact, params)`         | `GET /contacts/{contact}/segments`                                                                                            |
+| `addContactToSegment(contact, segmentId)`      | `POST /contacts/{contact}/segments/{segment_id}`                                                                              |
+| `removeContactFromSegment(contact, segmentId)` | `DELETE /contacts/{contact}/segments/{segment_id}`                                                                            |
+| `listContactTopics(contact, params)`           | `GET /contacts/{contact}/topics`                                                                                              |
+| `updateContactTopics(contact, params)`         | `PATCH /contacts/{contact}/topics`. `params`: `topics` (required), `[{ id, subscription }]`                                   |
+| `listContactActivity(contact, params)`         | `GET /contacts/{contact}/activity`. `params`: `type`, `limit`, `after`, `before`                                              |
+| `getContactEngagement(contact)`                | `GET /contacts/{contact}/engagement`                                                                                          |
+| `listContactConsentHistory(contact, params)`   | `GET /contacts/{contact}/consent-history`                                                                                     |
+
+```javascript
+const { id } = await service.createContact({
+  email: 'jane@example.com',
+  first_name: 'Jane',
+  last_name: 'Doe',
+});
+const contact = await service.getContact('jane@example.com');
+await service.updateContact('jane@example.com', { properties: { plan: 'pro' } });
+```
+
+#### Contact properties
+
+| Method                               | Request                                                                                      |
+| ------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `listContactProperties(params)`      | `GET /contact-properties`                                                                    |
+| `createContactProperty(params)`      | `POST /contact-properties`. `params`: `key` and `type` (required), `label`, `fallback_value` |
+| `getContactProperty(id)`             | `GET /contact-properties/{id}`                                                               |
+| `updateContactProperty(id, updates)` | `PATCH /contact-properties/{id}`. `updates`: `label`, `fallback_value`                       |
+| `deleteContactProperty(id)`          | `DELETE /contact-properties/{id}`                                                            |
+
+#### Contact imports
+
+| Method                           | Request                                                                                                                                            |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listContactImports(params)`     | `GET /contacts/imports`. `params`: `status`, `limit`, `after`, `before`                                                                            |
+| `createContactImport(params)`    | `POST /contacts/imports`. `params`: `file_name`, `content_type`, `size_bytes` (all required). Resolves to the import with a presigned `upload` URL |
+| `getContactImport(id)`           | `GET /contacts/imports/{id}`                                                                                                                       |
+| `previewContactImport(id)`       | `GET /contacts/imports/{id}/preview`                                                                                                               |
+| `startContactImport(id, params)` | `POST /contacts/imports/{id}/start`. `params`: `column_map` (required), `on_conflict`, `segments`, `topics`, `trigger_automations`                 |
+
+```javascript
+const created = await service.createContactImport({
+  file_name: 'contacts.csv',
+  content_type: 'text/csv',
+  size_bytes: 48213,
+});
+// PUT the file to created.upload.url with created.upload.headers, then:
+const preview = await service.previewContactImport(created.id);
+await service.startContactImport(created.id, {
+  column_map: { email: 'Email', first_name: 'First name' },
+  on_conflict: 'upsert',
+});
+```
+
+#### Segments
+
+| Method                              | Request                                                                                  |
+| ----------------------------------- | ---------------------------------------------------------------------------------------- |
+| `listSegments(params)`              | `GET /segments`. `params`: `type`, `limit`, `after`, `before`                            |
+| `createSegment(params)`             | `POST /segments`. `params`: `name` (required), `filter` (omit for a static segment)      |
+| `previewSegment(params)`            | `POST /segments/preview`. `params`: `filter` (required)                                  |
+| `getSegmentMetrics(params)`         | `GET /segments/metrics`. `params`: `metrics`, `dimensions`, `segment_id`                 |
+| `getSegment(id)`                    | `GET /segments/{id}`                                                                     |
+| `updateSegment(id, updates)`        | `PATCH /segments/{id}`. `updates`: `name`, `filter`                                      |
+| `deleteSegment(id)`                 | `DELETE /segments/{id}`                                                                  |
+| `listSegmentContacts(id, params)`   | `GET /segments/{id}/contacts`                                                            |
+| `addFormToSegment(id, formId)`      | `POST /segments/{id}/forms` with `{ form_id }`. Links a Paubox Forms form to the segment |
+| `removeFormFromSegment(id, formId)` | `DELETE /segments/{id}/forms/{form_id}`                                                  |
+
+```javascript
+const filter = {
+  type: 'and',
+  rules: [{ type: 'rule', field: 'contact.properties.plan', operator: 'eq', value: 'pro' }],
+};
+const preview = await service.previewSegment({ filter });
+const segment = await service.createSegment({ name: 'Pro plan', filter });
+await service.addFormToSegment(segment.id, formId);
+```
+
+#### Topics
+
+| Method                     | Request                                                                                             |
+| -------------------------- | --------------------------------------------------------------------------------------------------- |
+| `listTopics(params)`       | `GET /topics`                                                                                       |
+| `createTopic(params)`      | `POST /topics`. `params`: `name` and `default_subscription` (required), `description`, `visibility` |
+| `getTopic(id)`             | `GET /topics/{id}`                                                                                  |
+| `updateTopic(id, updates)` | `PATCH /topics/{id}`. `updates`: `name`, `description`, `visibility`                                |
+| `deleteTopic(id)`          | `DELETE /topics/{id}`                                                                               |
+
+#### Events
+
+| Method                     | Request                                                                                                                                                 |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listEvents(params)`       | `GET /events`. `params`: `system`, `search`, `limit`, `after`, `before`                                                                                 |
+| `createEvent(params)`      | `POST /events`. `params`: `name` (required), `schema`                                                                                                   |
+| `sendEvent(params)`        | `POST /events/send`. `params`: `event` (required), one of `contact_id`, `email` or `segment_id`, `payload`, `create_contact`, `first_name`, `last_name` |
+| `getEvent(id)`             | `GET /events/{id}`. Takes an id or event name                                                                                                           |
+| `updateEvent(id, updates)` | `PATCH /events/{id}`. `updates`: `schema` (required)                                                                                                    |
+| `deleteEvent(id)`          | `DELETE /events/{id}`                                                                                                                                   |
+
+```javascript
+await service.createEvent({ name: 'plan_upgraded', schema: { plan: 'string', seats: 'number' } });
+await service.sendEvent({
+  event: 'plan_upgraded',
+  email: 'jane@example.com',
+  payload: { plan: 'pro', seats: 5 },
+});
+```
+
+#### Broadcasts
+
+| Method                                      | Request                                                                                                                                                                               |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listBroadcasts(params)`                    | `GET /broadcasts`. `params`: `status`, `limit`, `after`, `before`                                                                                                                     |
+| `createBroadcast(params)`                   | `POST /broadcasts`. `params`: `segment_id`, `from` and `subject` (required), `name`, `topic_id`, `reply_to`, `preview_text`, `html`, `text`, `template_id`. Always creates a draft    |
+| `getBroadcastMetrics(params)`               | `GET /broadcasts/metrics`. `params`: `start_date`, `end_date`, `timezone`, `granularity`, `metrics`, `dimensions`, `broadcast_id`, `domain`                                           |
+| `getBroadcast(id)`                          | `GET /broadcasts/{id}`                                                                                                                                                                |
+| `updateBroadcast(id, updates)`              | `PATCH /broadcasts/{id}`                                                                                                                                                              |
+| `deleteBroadcast(id)`                       | `DELETE /broadcasts/{id}`                                                                                                                                                             |
+| `duplicateBroadcast(id)`                    | `POST /broadcasts/{id}/duplicate`                                                                                                                                                     |
+| `getBroadcastAudience(id)`                  | `GET /broadcasts/{id}/audience`                                                                                                                                                       |
+| `previewBroadcast(id, params)`              | `POST /broadcasts/{id}/preview`. `params`: `contact_id`, `test_values`                                                                                                                |
+| `sendTestBroadcast(id, params)`             | `POST /broadcasts/{id}/test`. `params`: `to` (required), `test_values`                                                                                                                |
+| `sendBroadcast(id, params)`                 | `POST /broadcasts/{id}/send`. `params`: `scheduled_at` (RFC 3339 or `in <n> <unit>`), `expected_recipients_count`                                                                     |
+| `cancelBroadcast(id)`                       | `POST /broadcasts/{id}/cancel`                                                                                                                                                        |
+| `listBroadcastRecipients(id, type, params)` | `GET /broadcasts/{id}/recipients`. `type` is required (`sent`, `delivered`, `opened`, `clicked`, `bounced`, ...). `params`: `email`, `bounce_type`, `url`, `limit`, `after`, `before` |
+| `listBroadcastClickedLinks(id, params)`     | `GET /broadcasts/{id}/clicked-links`                                                                                                                                                  |
+
+```javascript
+const { id } = await service.createBroadcast({
+  name: 'October update',
+  segment_id: segmentId,
+  from: 'news@example.com',
+  subject: 'What is new in October',
+  html: '<p>Hi {{contact.first_name}}</p><p><a href="{{{unsubscribe_url}}}">Unsubscribe</a></p>',
+});
+const audience = await service.getBroadcastAudience(id);
+await service.sendBroadcast(id, {
+  scheduled_at: 'in 2 hours',
+  expected_recipients_count: audience.recipients_count,
+});
+const metrics = await service.getBroadcastMetrics({ broadcast_id: [id] });
+```
+
+#### Automations
+
+| Method                           | Request                                                                                                                             |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `listAutomations(params)`        | `GET /automations`. `params`: `status`, `limit`, `after`, `before`                                                                  |
+| `createAutomation(params)`       | `POST /automations`. `params`: `name` (required), `status`, `steps`, `connections`. Always created `disabled`                       |
+| `getAutomationMetrics(params)`   | `GET /automations/metrics`. `params`: `start_date`, `end_date`, `timezone`, `granularity`, `metrics`, `dimensions`, `automation_id` |
+| `getAutomation(id)`              | `GET /automations/{id}`                                                                                                             |
+| `updateAutomation(id, updates)`  | `PATCH /automations/{id}`. `{ status: 'enabled' }` enables it                                                                       |
+| `deleteAutomation(id)`           | `DELETE /automations/{id}`                                                                                                          |
+| `duplicateAutomation(id)`        | `POST /automations/{id}/duplicate`                                                                                                  |
+| `stopAutomation(id, params)`     | `POST /automations/{id}/stop`. `params`: `cancel_runs`                                                                              |
+| `listAutomationRuns(id, params)` | `GET /automations/{id}/runs`. `params`: `status`, `contact_id`, `limit`, `after`, `before`                                          |
+| `getAutomationRun(id, runId)`    | `GET /automations/{id}/runs/{run_id}`                                                                                               |
+
+#### Exports
+
+| Method                 | Request                                                                                                                                                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listExports(params)`  | `GET /exports`                                                                                                                                                                                                  |
+| `createExport(params)` | `POST /exports`. `params`: `type` (required), `layout`, `segment_id`, `contact_status`, `contact_ids`, `broadcast_id`, `broadcast_ids`, `start_date`, `end_date`, `search`. Resolves (`202`) to the full export |
+| `getExport(id)`        | `GET /exports/{id}`. Has `download_url` once `status` is `completed`                                                                                                                                            |
+
+#### Audit log
+
+| Method                 | Request                                                                                                                                                               |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listAuditLog(params)` | `GET /audit-log`. `params`: `actor_type`, `actor_id`, `action`, `resource_type`, `resource_id`, `resource_name`, `start_date`, `end_date`, `limit`, `after`, `before` |
+
+#### Settings
+
+| Method                    | Request                                                                               |
+| ------------------------- | ------------------------------------------------------------------------------------- |
+| `getSettings()`           | `GET /settings`                                                                       |
+| `updateSettings(updates)` | `PATCH /settings`. `updates`: `business`, `sending`, `unsubscribe_page`, `auto_pause` |
+
+Sending a broadcast or enabling an automation needs `business.physical_address` set first.
+
+#### Templates
+
+| Method                                    | Request                                                                                                                                                                                           |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listTemplates(params)`                   | `GET /templates`. `params`: `folder_id`, `limit`, `after`, `before`                                                                                                                               |
+| `createTemplate(params)`                  | `POST /templates`. `params`: `name` and `html` (required), `alias`, `subject`, `from`, `reply_to`, `text`, `preview_text`, `editor_json`, `variables`, `folder_id`. Resolves to the full template |
+| `getTemplate(template)`                   | `GET /templates/{template}`                                                                                                                                                                       |
+| `updateTemplate(template, updates)`       | `PATCH /templates/{template}`                                                                                                                                                                     |
+| `deleteTemplate(template)`                | `DELETE /templates/{template}`                                                                                                                                                                    |
+| `publishTemplate(template)`               | `POST /templates/{template}/publish`                                                                                                                                                              |
+| `duplicateTemplate(template)`             | `POST /templates/{template}/duplicate`                                                                                                                                                            |
+| `renderTemplate(template, params)`        | `POST /templates/{template}/render`. `params`: `variables`, `version`                                                                                                                             |
+| `revertTemplate(template, versionId)`     | `POST /templates/{template}/revert` with `{ version_id }`                                                                                                                                         |
+| `listTemplateVersions(template, params)`  | `GET /templates/{template}/versions`                                                                                                                                                              |
+| `getTemplateVersion(template, versionId)` | `GET /templates/{template}/versions/{version_id}`                                                                                                                                                 |
+
+These are the Email API's templates, which broadcasts and automations send. They are separate from the dynamic templates above.
+
+#### Template folders
+
+| Method                              | Request                                                                            |
+| ----------------------------------- | ---------------------------------------------------------------------------------- |
+| `listTemplateFolders(params)`       | `GET /template-folders`                                                            |
+| `createTemplateFolder(params)`      | `POST /template-folders`. `params`: `name` (required). Resolves to the full folder |
+| `getTemplateFolder(id)`             | `GET /template-folders/{id}`                                                       |
+| `updateTemplateFolder(id, updates)` | `PATCH /template-folders/{id}`. `updates`: `name` (required)                       |
+| `deleteTemplateFolder(id)`          | `DELETE /template-folders/{id}`                                                    |
+
+#### Suppressions
+
+| Method                           | Request                                                                                                          |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `listSuppressions(params)`       | `GET /suppressions`. `params`: `origin`, `reason`, `limit`, `after`, `before`                                    |
+| `createSuppression(params)`      | `POST /suppressions`. `params`: `email` (required), `reason`, `source`. Resolves to the full suppression         |
+| `getSuppression(suppression)`    | `GET /suppressions/{suppression}`                                                                                |
+| `deleteSuppression(suppression)` | `DELETE /suppressions/{suppression}`                                                                             |
+| `addSuppressions(params)`        | `POST /suppressions/batch/add`. `params`: `emails` (1-100). Resolves to `{ data }`, one entry per address        |
+| `removeSuppressions(params)`     | `POST /suppressions/batch/remove`. `params`: `emails` or `ids` (1-100). Resolves to `{ data }`, the removed rows |
+
+```javascript
+await service.addSuppressions({ emails: ['a@example.com', 'b@example.com'] });
+await service.deleteSuppression('a@example.com');
+```
 
 ---
 
@@ -290,12 +569,14 @@ Supported `formAttributes` keys:
 | `recipient`                    | `string`  | No       | Recipient of form submissions.               |
 | `signable`                     | `boolean` | No       | Whether the form includes a signature field. |
 | `signature_confirmation_label` | `string`  | No       | Label for signature confirmation.            |
-| `subscription_list_id`         | `string`  | No       | Associated subscription list ID.             |
+| `subscription_list_id`         | `string`  | No       | Legacy subscription list ID (see below).     |
 | `type`                         | `string`  | No       | Form type classification.                    |
 | `active`                       | `boolean` | No       | Whether the form accepts submissions.        |
 | `submission_count`             | `number`  | No       | Initial submission count.                    |
 
 Only provided keys are sent.
+
+`subscription_list_id` links the form to a legacy Paubox Marketing subscription list. Forms already linked this way keep working. To link a new form to a Marketing segment in the Paubox Email API, call `POST https://api.paubox.com/v1/email/segments/{id}/forms` with the segment id and `{ "form_id": "<form id>" }` instead.
 
 **Returns:** `Promise<object>` — `{ id }` with the UUID of the new form.
 
@@ -310,7 +591,7 @@ Update an existing form. Issued as an HTTP `PUT`, but with merge semantics: only
 | `formId`  | `string` | UUID of the form to update.             |
 | `updates` | `object` | At least one updatable key (see below). |
 
-Updatable keys: `title`, `description`, `form_json`, `recipient`, `active`, `subscription_list_id`.
+Updatable keys: `title`, `description`, `form_json`, `recipient`, `active`, `subscription_list_id` (legacy; see [createForm](#createformformattributes)).
 
 **Returns:** `Promise<object>` — `{ detail, form_id }`.
 
@@ -433,14 +714,14 @@ Which events a key may subscribe to is decided by its scopes. Subscribing to an 
 
 **Available events**
 
-| Event | Fires when |
-| --- | --- |
-| `forms.submission.created` | A form submission is received |
-| `api_mail_log_delivered` | An Email API message is delivered |
-| `api_mail_log_opened` | A delivered message is opened |
-| `api_mail_log_temporary_failure` | Delivery fails temporarily |
-| `api_mail_log_permanent_failure` | Delivery fails permanently |
-| `email.inbound.received` | Inbound mail is received |
+| Event                            | Fires when                        |
+| -------------------------------- | --------------------------------- |
+| `forms.submission.created`       | A form submission is received     |
+| `api_mail_log_delivered`         | An Email API message is delivered |
+| `api_mail_log_opened`            | A delivered message is opened     |
+| `api_mail_log_temporary_failure` | Delivery fails temporarily        |
+| `api_mail_log_permanent_failure` | Delivery fails permanently        |
+| `email.inbound.received`         | Inbound mail is received          |
 
 The four Email API events keep their legacy `api_mail_log_` names, so a receiver written
 against the old Email API webhooks keeps working unchanged. Note these are the names on
@@ -457,10 +738,10 @@ later works here without upgrading the SDK.
 
 List the endpoints this key can act on. Endpoints carrying an event the key is not scoped for are filtered out by the service.
 
-| Parameter      | Type     | Description                       |
-| -------------- | -------- | --------------------------------- |
-| `params.page`  | `number` | Optional. Page number.            |
-| `params.items` | `number` | Optional. Results per page.       |
+| Parameter      | Type     | Description                 |
+| -------------- | -------- | --------------------------- |
+| `params.page`  | `number` | Optional. Page number.      |
+| `params.items` | `number` | Optional. Results per page. |
 
 **Returns:** `Promise<object>` — `{ data, page_info }`.
 
@@ -472,10 +753,10 @@ List the endpoints this key can act on. Endpoints carrying an event the key is n
 
 Subscribe a URL to one or more events.
 
-| Parameter           | Type       | Description                                             |
-| ------------------- | ---------- | ------------------------------------------------------- |
-| `params.target_url` | `string`   | Required. Must be an `https` URL on a public address.   |
-| `params.events`     | `string[]` | Required. Non-empty.                                    |
+| Parameter           | Type       | Description                                           |
+| ------------------- | ---------- | ----------------------------------------------------- |
+| `params.target_url` | `string`   | Required. Must be an `https` URL on a public address. |
+| `params.events`     | `string[]` | Required. Non-empty.                                  |
 
 **Returns:** `Promise<object>` — the created endpoint, including `signing_secret`.
 
@@ -495,9 +776,9 @@ Event names are **not** validated client-side: the catalog belongs to the servic
 
 ### getWebhookEndpoint(endpointId)
 
-| Parameter    | Type     | Description                |
-| ------------ | -------- | -------------------------- |
-| `endpointId` | `string` | UUID of the endpoint.      |
+| Parameter    | Type     | Description           |
+| ------------ | -------- | --------------------- |
+| `endpointId` | `string` | UUID of the endpoint. |
 
 **Returns:** `Promise<object>` — the endpoint: `id`, `target_url`, `status`, `events`, `created_at`, `updated_at`.
 

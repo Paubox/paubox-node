@@ -33,6 +33,12 @@ The API wrapper allows you to construct and send messages.
     - [Get Dynamic Template](#get-dynamic-template)
     - [List Dynamic Templates](#list-dynamic-templates)
     - [Send a Dynamically Templated Message](#send-a-dynamically-templated-message)
+  - [Marketing](#marketing)
+    - [Contacts and segments](#contacts-and-segments)
+    - [Broadcasts](#broadcasts)
+    - [Events](#events)
+    - [Paging](#paging)
+    - [Marketing error handling](#marketing-error-handling)
   - [Paubox Forms](#paubox-forms)
     - [Get Form](#get-form)
     - [Submit Form](#submit-form)
@@ -540,6 +546,83 @@ service
 
 **Note**: Custom headers are currently not supported for templated messages.
 
+### Marketing
+
+Marketing is part of the Paubox Email API, so its methods are on `emailService` and use the same API key and base URL (`https://api.paubox.com/v1/email`). See [api.md](api.md#marketing) for every method and its parameters. Bodies use the API's snake_case field names.
+
+#### Contacts and segments
+
+```javascript
+'use strict';
+require('dotenv').config();
+const pbMail = require('paubox-node');
+const service = pbMail.emailService();
+
+const contact = await service.createContact({ email: 'jane@example.com', first_name: 'Jane' });
+// { object: 'contact', id: '...' }
+
+await service.updateContact('jane@example.com', { properties: { plan: 'pro' } });
+
+const segment = await service.createSegment({
+  name: 'Pro plan',
+  filter: {
+    type: 'and',
+    rules: [{ type: 'rule', field: 'contact.properties.plan', operator: 'eq', value: 'pro' }],
+  },
+});
+
+await service.addFormToSegment(segment.id, formId);
+```
+
+#### Broadcasts
+
+```javascript
+const { id } = await service.createBroadcast({
+  segment_id: segment.id,
+  from: 'news@example.com',
+  subject: 'What is new in October',
+  html: '<p>Hi {{contact.first_name}}</p><p><a href="{{{unsubscribe_url}}}">Unsubscribe</a></p>',
+});
+
+const audience = await service.getBroadcastAudience(id);
+await service.sendBroadcast(id, { expected_recipients_count: audience.recipients_count });
+```
+
+#### Events
+
+```javascript
+await service.sendEvent({
+  event: 'plan_upgraded',
+  email: 'jane@example.com',
+  payload: { plan: 'pro' },
+});
+```
+
+#### Paging
+
+List methods resolve to `{ object: 'list', has_more, data }` and take `limit` (1-100), `after` and `before`:
+
+```javascript
+let page = await service.listContacts({ limit: 100 });
+while (page.has_more) {
+  page = await service.listContacts({ limit: 100, after: page.data[page.data.length - 1].id });
+}
+```
+
+#### Marketing error handling
+
+A failed request rejects with an `Error` whose `name` is the API's error name (`not_found`, `conflict`, `validation_error`, ...), `message` is the API's message and `status` is the HTTP status. Auth failures on templates, template folders and suppressions come back as `401 { errors: [{ code, title, details }] }` instead; for those, `name` and `title` are the `title`, `message` and `details` are the `details`, and `code` is the `code`. See [api.md](api.md#marketing) for both formats. The error carries no request configuration, so the API key cannot reach a logger that serializes it.
+
+```javascript
+try {
+  await service.createContact({ email: 'jane@example.com' });
+} catch (error) {
+  if (error.name === 'conflict') {
+    console.log('Contact already exists');
+  }
+}
+```
+
 ### Paubox Forms
 
 The Paubox Forms endpoints for fetching a form definition and submitting responses are **public** — no API key is required. Use `pbMail.formService()` to get a service instance. Form-management endpoints require a scoped API key — see [Authenticated form management](#authenticated-form-management) below.
@@ -835,14 +918,14 @@ Which events a key may subscribe to follows from its scopes. The SDK does not in
 
 **Available events**
 
-| Event | Fires when |
-| --- | --- |
-| `forms.submission.created` | A form submission is received |
-| `api_mail_log_delivered` | An Email API message is delivered |
-| `api_mail_log_opened` | A delivered message is opened |
-| `api_mail_log_temporary_failure` | Delivery fails temporarily |
-| `api_mail_log_permanent_failure` | Delivery fails permanently |
-| `email.inbound.received` | Inbound mail is received |
+| Event                            | Fires when                        |
+| -------------------------------- | --------------------------------- |
+| `forms.submission.created`       | A form submission is received     |
+| `api_mail_log_delivered`         | An Email API message is delivered |
+| `api_mail_log_opened`            | A delivered message is opened     |
+| `api_mail_log_temporary_failure` | Delivery fails temporarily        |
+| `api_mail_log_permanent_failure` | Delivery fails permanently        |
+| `email.inbound.received`         | Inbound mail is received          |
 
 The four Email API events keep their legacy `api_mail_log_` names, so a receiver written
 against the old Email API webhooks keeps working unchanged. Note these are the names on
@@ -859,7 +942,7 @@ const endpoint = await service.createWebhookEndpoint({
   events: ['forms.submission.created'],
 });
 
-console.log(endpoint.id);             // UUID
+console.log(endpoint.id); // UUID
 console.log(endpoint.signing_secret); // whsec_... — store this now
 ```
 

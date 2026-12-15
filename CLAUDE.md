@@ -4,7 +4,7 @@
 
 `paubox-node` is the official Node.js SDK for the Paubox platform. It exposes two services:
 
-- **emailService** — authenticated REST client for the Paubox Email API (`api.paubox.com/v1/email/`). Sends messages, tracks delivery, and manages dynamic Handlebars templates.
+- **emailService** — authenticated REST client for the Paubox Email API (`api.paubox.com/v1/email/`). Sends messages, tracks delivery, manages dynamic Handlebars templates, and covers the Marketing resources (contacts, segments, topics, events, broadcasts, automations, imports, exports, settings, audit log, templates, template folders, suppressions) that are part of the Email API.
 - **formService** — REST client for the Paubox Forms API (`api.paubox.com/v1/forms`). Fetches form definitions and submits form responses without credentials, and also supports authenticated form-management endpoints (list/create/update/archive/copy forms, stats, submissions, CSV/PDF exports) via an optional scoped API key.
 
 ## Repository layout
@@ -17,7 +17,7 @@ src/
     templatedMessage.js  # Templated email class (extends base message)
   service/
     apiHelper.js         # Axios wrapper with Authorization header injection
-    emailService.js      # Email + template API methods
+    emailService.js      # Email, template and Marketing API methods
     formService.js       # Forms API methods (public + authenticated management)
 lib/                     # Babel-compiled output of src/ — not edited by hand
 test/                    # Mocha test suite (one file per public method)
@@ -79,7 +79,7 @@ npm run build        # lint → format → clean lib/ → Babel compile → pret
 
 ## Releases
 
-Releases are automated with [release-please](https://github.com/googleapis/release-please). Merging to `master` refreshes a standing release PR; merging *that* PR bumps `package.json` and the lockfile, writes `CHANGELOG.md`, creates a bare `vX.Y.Z` tag and a GitHub release, and then **publishes to npm**.
+Releases are automated with [release-please](https://github.com/googleapis/release-please). Merging to `master` refreshes a standing release PR; merging _that_ PR bumps `package.json` and the lockfile, writes `CHANGELOG.md`, creates a bare `vX.Y.Z` tag and a GitHub release, and then **publishes to npm**.
 
 The next version is derived from PR titles, so the title is the only thing that matters: `feat:` gives a minor bump, `fix:` a patch, and a `!` suffix or a `BREAKING CHANGE:` footer gives a major. `.github/workflows/pr-title.yml` rejects titles release-please cannot parse — an unparseable one would otherwise be dropped from the changelog silently.
 
