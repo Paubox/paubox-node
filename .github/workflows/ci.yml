@@ -48,17 +48,64 @@ jobs:
 
       - run: npm ci
 
-      # Ask the services, so a base URL change cannot pass unprobed.
-      - name: Probe the base URLs the services build
+      # Ask the services, so a base URL or path change cannot pass unprobed.
+      - name: Probe every top-level path the email service builds
         run: |
           node -e '
             const p = require("./");
-            console.log(p.emailService({ apiKey: "route-check" }).baseURL);
-            console.log(p.formService({ apiKey: "route-check" }).baseURL);
-            // The webhooks base is probed with /endpoints appended. The gateway
-            // scopes its rule to that one resource so the producers event-ingest
-            // route stays off the public host, which leaves the bare base
-            // unrouted by design — probing it directly would fail this check for
-            // a URL the service never requests on its own.
-            console.log(p.webhookService({ apiKey: "route-check" }).baseURL + "/endpoints");
+            const svc = p.emailService({ apiKey: "route-check" });
+            const base = svc.baseURL.replace(/\/+$/, "");
+            const id = "route-check-id";
+            const msg = { toJSON: () => ({}), templateName: id, templateValues: {} };
+            const seen = new Map();
+            let hit;
+            for (const m of ["get", "post", "patch", "delete", "getBinary"]) {
+              svc.apiHelper[m] = async (_base, path) => {
+                hit = true;
+                const parts = path.split("?")[0].split("/").filter(Boolean);
+                const end = parts.indexOf(id) === -1 ? parts.length : parts.indexOf(id);
+                const key = parts.slice(0, Math.max(1, end)).join("/");
+                const verb = m === "getBinary" ? "GET" : m.toUpperCase();
+                const prev = seen.get(key);
+                if (!prev || (prev.path !== key && parts.join("/") === key)) {
+                  seen.set(key, { verb, path: parts.join("/") });
+                }
+                return {};
+              };
+            }
+            const names = Object.getOwnPropertyNames(Object.getPrototypeOf(svc)).filter(
+              (n) => n !== "constructor" && n !== "createFormData" && !n.startsWith("_"),
+            );
+            (async () => {
+              for (const n of names) {
+                hit = false;
+                for (const args of [[id, id, id, id], [id, {}], [msg, id], [[msg]]]) {
+                  try { await svc[n](...args); } catch (_e) {}
+                  if (hit) break;
+                }
+                if (!hit) {
+                  console.error("route-check: " + n + " built no request");
+                  process.exitCode = 1;
+                }
+              }
+              for (const { verb, path } of seen.values()) console.log(verb + " " + base + "/" + path);
+            })();
+          ' > "$RUNNER_TEMP/email-routes.txt"
+          cat "$RUNNER_TEMP/email-routes.txt"
+          .github/scripts/route-check.sh < "$RUNNER_TEMP/email-routes.txt"
+
+      - name: Probe the forms and webhooks bases
+        run: |
+          node -e '
+            const p = require("./");
+            console.log(p.formService({ apiKey: "route-check" }).baseURL + "/api/forms");
           ' | .github/scripts/route-check.sh
+          # The webhooks base is probed with /endpoints appended. The gateway
+          # scopes its rule to that one resource so the producers event-ingest
+          # route stays off the public host, which leaves the bare base
+          # unrouted by design. Its 401 carries no body, so an empty one is
+          # accepted for this probe only.
+          node -e '
+            const p = require("./");
+            console.log(p.webhookService({ apiKey: "route-check" }).baseURL + "/endpoints");
+          ' | ROUTE_CHECK_ALLOW_EMPTY_BODY=1 .github/scripts/route-check.sh
