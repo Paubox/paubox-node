@@ -290,12 +290,14 @@ Supported `formAttributes` keys:
 | `recipient`                    | `string`  | No       | Recipient of form submissions.               |
 | `signable`                     | `boolean` | No       | Whether the form includes a signature field. |
 | `signature_confirmation_label` | `string`  | No       | Label for signature confirmation.            |
-| `subscription_list_id`         | `string`  | No       | Associated subscription list ID.             |
+| `subscription_list_id`         | `string`  | No       | Legacy subscription list ID (see below).     |
 | `type`                         | `string`  | No       | Form type classification.                    |
 | `active`                       | `boolean` | No       | Whether the form accepts submissions.        |
 | `submission_count`             | `number`  | No       | Initial submission count.                    |
 
 Only provided keys are sent.
+
+`subscription_list_id` links the form to a legacy Paubox Marketing subscription list. Forms already linked this way keep working. To link a new form to a Marketing segment in the Paubox Email API, call `POST https://api.paubox.com/v1/email/segments/{id}/forms` with the segment id and `{ "form_id": "<form id>" }` instead.
 
 **Returns:** `Promise<object>` — `{ id }` with the UUID of the new form.
 
@@ -310,7 +312,7 @@ Update an existing form. Issued as an HTTP `PUT`, but with merge semantics: only
 | `formId`  | `string` | UUID of the form to update.             |
 | `updates` | `object` | At least one updatable key (see below). |
 
-Updatable keys: `title`, `description`, `form_json`, `recipient`, `active`, `subscription_list_id`.
+Updatable keys: `title`, `description`, `form_json`, `recipient`, `active`, `subscription_list_id` (legacy; see [createForm](#createformformattributes)).
 
 **Returns:** `Promise<object>` — `{ detail, form_id }`.
 

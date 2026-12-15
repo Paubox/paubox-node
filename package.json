@@ -1,7 +1,7 @@
 {
   "name": "paubox-node",
   "version": "2.0.0",
-  "description": "A Node.js module for the Paubox Transactional Email API.",
+  "description": "A Node.js module for the Paubox Email API.",
   "main": "index.js",
   "engines": {
     "node": ">=22.0.0",
