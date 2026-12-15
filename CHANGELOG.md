@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.1.0](https://github.com/Paubox/paubox-node/compare/v2.0.0...v2.1.0) (2026-12-15)
+
+
+### Features
+
+* add the Marketing API to emailService and rename to Paubox Email API ([#80](https://github.com/Paubox/paubox-node/issues/80)) ([24aa6f1](https://github.com/Paubox/paubox-node/commit/24aa6f1294a091204c1f2326a07b2f957f627d8e))
+
 ## [2.0.0](https://github.com/Paubox/paubox-node/compare/v1.7.1...v2.0.0) (2026-10-14)
 
 
