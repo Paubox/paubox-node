@@ -611,7 +611,7 @@ while (page.has_more) {
 
 #### Marketing error handling
 
-A failed request rejects with an `Error` whose `name` is the API's error name (`not_found`, `conflict`, `validation_error`, ...), `message` is the API's message and `status` is the HTTP status. The error carries no request configuration, so the API key cannot reach a logger that serializes it.
+A failed request rejects with an `Error` whose `name` is the API's error name (`not_found`, `conflict`, `validation_error`, ...), `message` is the API's message and `status` is the HTTP status. Auth failures on templates, template folders and suppressions come back as `401 { errors: [{ code, title, details }] }` instead; for those, `name` and `title` are the `title`, `message` and `details` are the `details`, and `code` is the `code`. See [api.md](api.md#marketing) for both formats. The error carries no request configuration, so the API key cannot reach a logger that serializes it.
 
 ```javascript
 try {

@@ -192,7 +192,7 @@ const operations = [
   ['cancelBroadcast', [id], 'post', `/broadcasts/${id}/cancel`, {}],
   [
     'listBroadcastRecipients',
-    [id, { type: 'opened', limit: 50 }],
+    [id, 'opened', { limit: 50 }],
     'get',
     `/broadcasts/${id}/recipients?type=opened&limit=50`,
   ],
@@ -398,6 +398,51 @@ describe('emailService marketing', function () {
     });
   });
 
+  describe('path segments', function () {
+    it('rejects . and .. in every position before sending', async function () {
+      for (const bad of ['.', '..']) {
+        await expect(client().removeContactFromSegment(id, bad)).to.be.rejectedWith(
+          'segmentId is invalid',
+        );
+        await expect(client().removeFormFromSegment(id, bad)).to.be.rejectedWith(
+          'formId is invalid',
+        );
+        await expect(client().getTemplate(bad)).to.be.rejectedWith('template is invalid');
+        await expect(client().getSuppression(bad)).to.be.rejectedWith('suppression is invalid');
+      }
+    });
+
+    it('encodes a space as %20, not +', async function () {
+      const scope = nock(host).get('/v1/email/events/order%20placed').reply(200, { id });
+
+      await client().getEvent('order placed');
+      expect(scope.isDone()).to.equal(true);
+    });
+  });
+
+  describe('broadcast recipients', function () {
+    it('requires type before sending', async function () {
+      await expect(client().listBroadcastRecipients(id)).to.be.rejectedWith('type is required');
+      await expect(client().listBroadcastRecipients(id, '')).to.be.rejectedWith('type is required');
+      await expect(client().listBroadcastRecipients(id, { type: 'opened' })).to.be.rejectedWith(
+        'type is required',
+      );
+    });
+
+    it('sends the positional type over one in params', async function () {
+      nock(host)
+        .get(`/v1/email/broadcasts/${id}/recipients`)
+        .query({ type: 'clicked', email: 'jane@example.com' })
+        .reply(200, list([]));
+
+      const response = await client().listBroadcastRecipients(id, 'clicked', {
+        type: 'opened',
+        email: 'jane@example.com',
+      });
+      expect(response).to.deep.equal(list([]));
+    });
+  });
+
   describe('paging', function () {
     it('passes limit, after and before as query parameters', async function () {
       nock(host)
@@ -478,6 +523,63 @@ describe('emailService marketing', function () {
       expect(error.config).to.equal(undefined);
       expect(error.request).to.equal(undefined);
     });
+
+    it('maps the marketing 403 body for a bad key', async function () {
+      const body = { statusCode: 403, name: 'invalid_api_key', message: 'API key is invalid' };
+      nock(host).get('/v1/email/contacts').reply(403, body);
+
+      const error = await client()
+        .listContacts()
+        .then(
+          () => null,
+          (err) => err,
+        );
+      expect(error.name).to.equal('invalid_api_key');
+      expect(error.message).to.equal('API key is invalid');
+      expect(error.status).to.equal(403);
+      expect(error.response.data).to.deep.equal(body);
+    });
+
+    for (const [method, args, path] of [
+      ['listTemplates', [], '/v1/email/templates'],
+      ['createTemplateFolder', [{ name: 'Folder' }], '/v1/email/template-folders'],
+      ['addSuppressions', [{ emails: ['a@example.com'] }], '/v1/email/suppressions/batch/add'],
+    ]) {
+      it(`maps the errors[] 401 body for a bad key on ${method}`, async function () {
+        const body = {
+          errors: [
+            {
+              code: 401,
+              details: 'Access token is missing or does not match endpoint username',
+              title: 'Invalid Access Token',
+            },
+          ],
+        };
+        nock(host)
+          .intercept(path, method === 'listTemplates' ? 'GET' : 'POST')
+          .reply(401, body);
+
+        const error = await client()
+          [method](...args)
+          .then(
+            () => null,
+            (err) => err,
+          );
+        expect(error).to.be.instanceOf(Error);
+        expect(error.name).to.equal('Invalid Access Token');
+        expect(error.title).to.equal('Invalid Access Token');
+        expect(error.message).to.equal(
+          'Access token is missing or does not match endpoint username',
+        );
+        expect(error.details).to.equal(
+          'Access token is missing or does not match endpoint username',
+        );
+        expect(error.code).to.equal(401);
+        expect(error.status).to.equal(401);
+        expect(error.message).to.not.include('status code');
+        expect(error.response.data).to.deep.equal(body);
+      });
+    }
 
     it('falls back to the transport error when there is no envelope', async function () {
       nock(host)

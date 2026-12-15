@@ -151,8 +151,8 @@ Marketing is part of the Paubox Email API. These methods live on `emailService`,
 **Conventions**
 
 - Bodies are passed through as JSON with the API's own snake_case field names. Timestamps are RFC 3339 and ids are UUIDs.
-- Creates and updates resolve to `{ object, id }`. Deletes resolve to `{ object, id, deleted: true }`. Status actions (send, cancel, stop) resolve to the new status.
-- `contact` arguments take a contact id or email address, `template` arguments take a template id or alias, `suppression` arguments take a suppression id or email address, and `getEvent` takes an event id or name. Every path argument is URL-encoded; an empty or non-string value is rejected before a request is made.
+- Most creates and updates resolve to `{ object, id }`. Templates, template folders, suppressions, exports and contact imports are the exception: their creates and updates resolve to the full object (`createTemplate`, `updateTemplate`, `publishTemplate`, `duplicateTemplate` and `revertTemplate` to the template, `createTemplateFolder` and `updateTemplateFolder` to the folder, `createSuppression` to the suppression, `createExport` (`202`) to the export, `createContactImport` and `startContactImport` to the import). Deletes resolve to `{ object, id, deleted: true }`. Status actions (send, cancel, stop) resolve to the new status. `getSettings` and `updateSettings` resolve to the settings object.
+- `contact` arguments take a contact id or email address, `template` arguments take a template id or alias, `suppression` arguments take a suppression id or email address, and `getEvent` takes an event id or name. Every path argument is URL-encoded (a space becomes `%20`); an empty or non-string value, `.` or `..` is rejected before a request is made.
 - A method that takes a body rejects with `params is required and must be an object` when it is missing, `null` or an array.
 - `params` on list and metrics methods becomes the query string. `null` and `undefined` values are dropped, and arrays are sent comma-separated (`metrics: ['sent', 'opened']` becomes `metrics=sent,opened`).
 
@@ -169,7 +169,12 @@ while (page.has_more) {
 
 **Errors**
 
-A non-2xx answer rejects with an `Error` built from the API's `{ statusCode, name, message }` envelope: `error.message` is the API's `message`, `error.name` is its `name` (`missing_api_key`, `invalid_api_key`, `forbidden`, `not_found`, `conflict`, `validation_error`, `rate_limit_exceeded`, `internal_server_error` or `service_unavailable`), `error.status` is the HTTP status, and `error.response` holds `status`, `statusText` and `data`. Switch on `error.name`; the message is for people and can change. The error carries no request configuration, so the API key cannot reach a logger that serializes it.
+A non-2xx answer rejects with an `Error`; `error.status` is the HTTP status and `error.response` holds `status`, `statusText` and the raw `data`. The API answers in one of two formats:
+
+- `{ statusCode, name, message }`, for every Marketing resource and for non-auth errors on templates, template folders and suppressions. `error.message` is the API's `message` and `error.name` is its `name` (`missing_api_key`, `invalid_api_key`, `forbidden`, `not_found`, `conflict`, `validation_error`, `rate_limit_exceeded`, `internal_server_error` or `service_unavailable`). A bad key here is `403` with `name: 'invalid_api_key'`.
+- `{ errors: [{ code, title, details }] }`, for auth failures (a bad key or an inactive account) on templates, template folders and suppressions, which answer `401`. `error.name` and `error.title` are the first entry's `title` (`Invalid Access Token`), `error.message` and `error.details` are its `details`, and `error.code` is its `code`.
+
+Switch on `error.name` (or `error.status`); the message is for people and can change. The error carries no request configuration, so the API key cannot reach a logger that serializes it.
 
 ```javascript
 try {
@@ -301,22 +306,22 @@ await service.sendEvent({
 
 #### Broadcasts
 
-| Method                                  | Request                                                                                                                                                                            |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `listBroadcasts(params)`                | `GET /broadcasts`. `params`: `status`, `limit`, `after`, `before`                                                                                                                  |
-| `createBroadcast(params)`               | `POST /broadcasts`. `params`: `segment_id`, `from` and `subject` (required), `name`, `topic_id`, `reply_to`, `preview_text`, `html`, `text`, `template_id`. Always creates a draft |
-| `getBroadcastMetrics(params)`           | `GET /broadcasts/metrics`. `params`: `start_date`, `end_date`, `timezone`, `granularity`, `metrics`, `dimensions`, `broadcast_id`, `domain`                                        |
-| `getBroadcast(id)`                      | `GET /broadcasts/{id}`                                                                                                                                                             |
-| `updateBroadcast(id, updates)`          | `PATCH /broadcasts/{id}`                                                                                                                                                           |
-| `deleteBroadcast(id)`                   | `DELETE /broadcasts/{id}`                                                                                                                                                          |
-| `duplicateBroadcast(id)`                | `POST /broadcasts/{id}/duplicate`                                                                                                                                                  |
-| `getBroadcastAudience(id)`              | `GET /broadcasts/{id}/audience`                                                                                                                                                    |
-| `previewBroadcast(id, params)`          | `POST /broadcasts/{id}/preview`. `params`: `contact_id`, `test_values`                                                                                                             |
-| `sendTestBroadcast(id, params)`         | `POST /broadcasts/{id}/test`. `params`: `to` (required), `test_values`                                                                                                             |
-| `sendBroadcast(id, params)`             | `POST /broadcasts/{id}/send`. `params`: `scheduled_at` (RFC 3339 or `in <n> <unit>`), `expected_recipients_count`                                                                  |
-| `cancelBroadcast(id)`                   | `POST /broadcasts/{id}/cancel`                                                                                                                                                     |
-| `listBroadcastRecipients(id, params)`   | `GET /broadcasts/{id}/recipients`. `params`: `type` (required), `email`, `bounce_type`, `url`, `limit`, `after`, `before`                                                          |
-| `listBroadcastClickedLinks(id, params)` | `GET /broadcasts/{id}/clicked-links`                                                                                                                                               |
+| Method                                      | Request                                                                                                                                                                               |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listBroadcasts(params)`                    | `GET /broadcasts`. `params`: `status`, `limit`, `after`, `before`                                                                                                                     |
+| `createBroadcast(params)`                   | `POST /broadcasts`. `params`: `segment_id`, `from` and `subject` (required), `name`, `topic_id`, `reply_to`, `preview_text`, `html`, `text`, `template_id`. Always creates a draft    |
+| `getBroadcastMetrics(params)`               | `GET /broadcasts/metrics`. `params`: `start_date`, `end_date`, `timezone`, `granularity`, `metrics`, `dimensions`, `broadcast_id`, `domain`                                           |
+| `getBroadcast(id)`                          | `GET /broadcasts/{id}`                                                                                                                                                                |
+| `updateBroadcast(id, updates)`              | `PATCH /broadcasts/{id}`                                                                                                                                                              |
+| `deleteBroadcast(id)`                       | `DELETE /broadcasts/{id}`                                                                                                                                                             |
+| `duplicateBroadcast(id)`                    | `POST /broadcasts/{id}/duplicate`                                                                                                                                                     |
+| `getBroadcastAudience(id)`                  | `GET /broadcasts/{id}/audience`                                                                                                                                                       |
+| `previewBroadcast(id, params)`              | `POST /broadcasts/{id}/preview`. `params`: `contact_id`, `test_values`                                                                                                                |
+| `sendTestBroadcast(id, params)`             | `POST /broadcasts/{id}/test`. `params`: `to` (required), `test_values`                                                                                                                |
+| `sendBroadcast(id, params)`                 | `POST /broadcasts/{id}/send`. `params`: `scheduled_at` (RFC 3339 or `in <n> <unit>`), `expected_recipients_count`                                                                     |
+| `cancelBroadcast(id)`                       | `POST /broadcasts/{id}/cancel`                                                                                                                                                        |
+| `listBroadcastRecipients(id, type, params)` | `GET /broadcasts/{id}/recipients`. `type` is required (`sent`, `delivered`, `opened`, `clicked`, `bounced`, ...). `params`: `email`, `bounce_type`, `url`, `limit`, `after`, `before` |
+| `listBroadcastClickedLinks(id, params)`     | `GET /broadcasts/{id}/clicked-links`                                                                                                                                                  |
 
 ```javascript
 const { id } = await service.createBroadcast({
@@ -351,11 +356,11 @@ const metrics = await service.getBroadcastMetrics({ broadcast_id: [id] });
 
 #### Exports
 
-| Method                 | Request                                                                                                                                                                    |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `listExports(params)`  | `GET /exports`                                                                                                                                                             |
-| `createExport(params)` | `POST /exports`. `params`: `type` (required), `layout`, `segment_id`, `contact_status`, `contact_ids`, `broadcast_id`, `broadcast_ids`, `start_date`, `end_date`, `search` |
-| `getExport(id)`        | `GET /exports/{id}`. Has `download_url` once `status` is `completed`                                                                                                       |
+| Method                 | Request                                                                                                                                                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listExports(params)`  | `GET /exports`                                                                                                                                                                                                  |
+| `createExport(params)` | `POST /exports`. `params`: `type` (required), `layout`, `segment_id`, `contact_status`, `contact_ids`, `broadcast_id`, `broadcast_ids`, `start_date`, `end_date`, `search`. Resolves (`202`) to the full export |
+| `getExport(id)`        | `GET /exports/{id}`. Has `download_url` once `status` is `completed`                                                                                                                                            |
 
 #### Audit log
 
@@ -374,42 +379,42 @@ Sending a broadcast or enabling an automation needs `business.physical_address` 
 
 #### Templates
 
-| Method                                    | Request                                                                                                                                                            |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `listTemplates(params)`                   | `GET /templates`. `params`: `folder_id`, `limit`, `after`, `before`                                                                                                |
-| `createTemplate(params)`                  | `POST /templates`. `params`: `name` and `html` (required), `alias`, `subject`, `from`, `reply_to`, `text`, `preview_text`, `editor_json`, `variables`, `folder_id` |
-| `getTemplate(template)`                   | `GET /templates/{template}`                                                                                                                                        |
-| `updateTemplate(template, updates)`       | `PATCH /templates/{template}`                                                                                                                                      |
-| `deleteTemplate(template)`                | `DELETE /templates/{template}`                                                                                                                                     |
-| `publishTemplate(template)`               | `POST /templates/{template}/publish`                                                                                                                               |
-| `duplicateTemplate(template)`             | `POST /templates/{template}/duplicate`                                                                                                                             |
-| `renderTemplate(template, params)`        | `POST /templates/{template}/render`. `params`: `variables`, `version`                                                                                              |
-| `revertTemplate(template, versionId)`     | `POST /templates/{template}/revert` with `{ version_id }`                                                                                                          |
-| `listTemplateVersions(template, params)`  | `GET /templates/{template}/versions`                                                                                                                               |
-| `getTemplateVersion(template, versionId)` | `GET /templates/{template}/versions/{version_id}`                                                                                                                  |
+| Method                                    | Request                                                                                                                                                                                           |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listTemplates(params)`                   | `GET /templates`. `params`: `folder_id`, `limit`, `after`, `before`                                                                                                                               |
+| `createTemplate(params)`                  | `POST /templates`. `params`: `name` and `html` (required), `alias`, `subject`, `from`, `reply_to`, `text`, `preview_text`, `editor_json`, `variables`, `folder_id`. Resolves to the full template |
+| `getTemplate(template)`                   | `GET /templates/{template}`                                                                                                                                                                       |
+| `updateTemplate(template, updates)`       | `PATCH /templates/{template}`                                                                                                                                                                     |
+| `deleteTemplate(template)`                | `DELETE /templates/{template}`                                                                                                                                                                    |
+| `publishTemplate(template)`               | `POST /templates/{template}/publish`                                                                                                                                                              |
+| `duplicateTemplate(template)`             | `POST /templates/{template}/duplicate`                                                                                                                                                            |
+| `renderTemplate(template, params)`        | `POST /templates/{template}/render`. `params`: `variables`, `version`                                                                                                                             |
+| `revertTemplate(template, versionId)`     | `POST /templates/{template}/revert` with `{ version_id }`                                                                                                                                         |
+| `listTemplateVersions(template, params)`  | `GET /templates/{template}/versions`                                                                                                                                                              |
+| `getTemplateVersion(template, versionId)` | `GET /templates/{template}/versions/{version_id}`                                                                                                                                                 |
 
 These are the Email API's templates, which broadcasts and automations send. They are separate from the dynamic templates above.
 
 #### Template folders
 
-| Method                              | Request                                                      |
-| ----------------------------------- | ------------------------------------------------------------ |
-| `listTemplateFolders(params)`       | `GET /template-folders`                                      |
-| `createTemplateFolder(params)`      | `POST /template-folders`. `params`: `name` (required)        |
-| `getTemplateFolder(id)`             | `GET /template-folders/{id}`                                 |
-| `updateTemplateFolder(id, updates)` | `PATCH /template-folders/{id}`. `updates`: `name` (required) |
-| `deleteTemplateFolder(id)`          | `DELETE /template-folders/{id}`                              |
+| Method                              | Request                                                                            |
+| ----------------------------------- | ---------------------------------------------------------------------------------- |
+| `listTemplateFolders(params)`       | `GET /template-folders`                                                            |
+| `createTemplateFolder(params)`      | `POST /template-folders`. `params`: `name` (required). Resolves to the full folder |
+| `getTemplateFolder(id)`             | `GET /template-folders/{id}`                                                       |
+| `updateTemplateFolder(id, updates)` | `PATCH /template-folders/{id}`. `updates`: `name` (required)                       |
+| `deleteTemplateFolder(id)`          | `DELETE /template-folders/{id}`                                                    |
 
 #### Suppressions
 
-| Method                           | Request                                                                       |
-| -------------------------------- | ----------------------------------------------------------------------------- |
-| `listSuppressions(params)`       | `GET /suppressions`. `params`: `origin`, `reason`, `limit`, `after`, `before` |
-| `createSuppression(params)`      | `POST /suppressions`. `params`: `email` (required), `reason`, `source`        |
-| `getSuppression(suppression)`    | `GET /suppressions/{suppression}`                                             |
-| `deleteSuppression(suppression)` | `DELETE /suppressions/{suppression}`                                          |
-| `addSuppressions(params)`        | `POST /suppressions/batch/add`. `params`: `emails` (1-100)                    |
-| `removeSuppressions(params)`     | `POST /suppressions/batch/remove`. `params`: `emails` or `ids` (1-100)        |
+| Method                           | Request                                                                                                          |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `listSuppressions(params)`       | `GET /suppressions`. `params`: `origin`, `reason`, `limit`, `after`, `before`                                    |
+| `createSuppression(params)`      | `POST /suppressions`. `params`: `email` (required), `reason`, `source`. Resolves to the full suppression         |
+| `getSuppression(suppression)`    | `GET /suppressions/{suppression}`                                                                                |
+| `deleteSuppression(suppression)` | `DELETE /suppressions/{suppression}`                                                                             |
+| `addSuppressions(params)`        | `POST /suppressions/batch/add`. `params`: `emails` (1-100). Resolves to `{ data }`, one entry per address        |
+| `removeSuppressions(params)`     | `POST /suppressions/batch/remove`. `params`: `emails` or `ids` (1-100). Resolves to `{ data }`, the removed rows |
 
 ```javascript
 await service.addSuppressions({ emails: ['a@example.com', 'b@example.com'] });
