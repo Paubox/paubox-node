@@ -54,7 +54,9 @@ class formService {
   //
   // https://docs.paubox.com/forms/submit-form
   //
-  // No authentication required. Maximum request size is 250 MB.
+  // No authentication required, unless the form requires hCaptcha: then the
+  // service needs an API key with the forms scope that can access the form.
+  // Maximum request size is 250 MB.
   //
   // formId is the UUID of the form being submitted
   //
@@ -80,20 +82,45 @@ class formService {
       requestBody.attachments = attachments;
     }
 
-    const axiosInstance = axios.create({
-      baseURL: this.baseURL,
-      headers: { 'Content-Type': 'application/json' },
+    const limits = {
       maxBodyLength: 250 * 1024 * 1024,
       maxContentLength: 250 * 1024 * 1024,
-    });
-
-    await axiosInstance({
+    };
+    const request = {
       method: 'POST',
       url: `/api/forms/${formSegment}/submissions`,
       data: requestBody,
+    };
+    const axiosInstance = axios.create({
+      baseURL: this.baseURL,
+      headers: { 'Content-Type': 'application/json' },
+      ...limits,
     });
 
+    // Sends no key at first. A form that requires hCaptcha refuses that and takes
+    // a key that can access it instead, so the response is sent again with the key,
+    // if there is one. The refused request stored nothing, so this can't create a
+    // duplicate. A key sent up front would also let a response into an unpublished form.
+    try {
+      await axiosInstance(request);
+    } catch (error) {
+      if (!this.apiKey || !this._isCaptchaRequired(error)) {
+        throw error;
+      }
+      await this._authorizedAxios(limits)(request);
+    }
+
     return null;
+  }
+
+  _isCaptchaRequired(error) {
+    const response = error && error.response;
+    return Boolean(
+      response &&
+        response.status === 422 &&
+        response.data &&
+        response.data.code === 'captcha_required',
+    );
   }
 
   // Throws when no API key was configured. Called by every authenticated

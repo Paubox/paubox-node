@@ -427,7 +427,7 @@ await service.deleteSuppression('a@example.com');
 
 Create a service instance for Paubox Forms.
 
-The public methods (`getForm`, `submitForm`) require **no API credentials**:
+The public methods (`getForm`, `submitForm`) require **no API credentials**, except to submit to a form that [requires hCaptcha](#submitformformid-formdata-attachments):
 
 ```javascript
 const pbMail = require('paubox-node');
@@ -504,6 +504,8 @@ Each attachment object:
 **Returns:** `Promise<null>` — resolves to `null` on success (HTTP 201 No Content).
 
 **Throws:** Rejects with the API error on HTTP 400 (missing `form_data`) or 404 (form not found).
+
+**Forms that require hCaptcha:** only a person on the form page can pass that check. For such a form, `submitForm` sends the response with the client's API key instead (`apiKey` or `FORMS_API_KEY`). The key needs the `forms` scope and access to the form, and is sent only when the form asks for it. Without such a key nothing is submitted, and the promise rejects with `error.response.status` 422 and `error.response.data.code` `captcha_required`.
 
 **Docs:** https://docs.paubox.com/forms/submit-form
 
