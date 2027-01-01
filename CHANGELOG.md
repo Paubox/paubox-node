@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.2.0](https://github.com/Paubox/paubox-node/compare/v2.1.0...v2.2.0) (2027-01-01)
+
+
+### Features
+
+* **forms:** submit to forms that require hCaptcha with the API key ([#82](https://github.com/Paubox/paubox-node/issues/82)) ([d6a4b55](https://github.com/Paubox/paubox-node/commit/d6a4b552fac8618c0829d1c0b451aaef8b794d23))
+
 ## [2.1.0](https://github.com/Paubox/paubox-node/compare/v2.0.0...v2.1.0) (2026-12-15)
 
 
