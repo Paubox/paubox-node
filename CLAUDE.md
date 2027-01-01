@@ -38,7 +38,7 @@ index.js                 # Public exports: emailService, formService, message, t
 
 - Base URL: `https://api.paubox.com/v1/forms` (overridable via `config.baseURL` or `FORMS_BASE_URL`).
 - Uses `axios.create` directly (no `apiHelper`).
-- `getForm` and `submitForm` remain unauthenticated — public endpoints called by form respondents; they never send an Authorization header.
+- `getForm` and `submitForm` are public endpoints called by form respondents. `getForm` never sends an Authorization header. `submitForm` sends one only after a 422 `captcha_required` (the form requires hCaptcha), when it sends the response once more with the key; don't send it up front, because a key also lets a response into an unpublished form.
 - `getForm` validates that the response contains an `id` field before returning.
 - `submitForm` sends JSON and resolves to `null` on HTTP 201 (no response body).
 - Supports file attachments up to 250 MB via base64-encoded content in the request body.

@@ -731,7 +731,7 @@ const service = pbMail.formService(); // reads FORMS_API_KEY from the environmen
 // const service = pbMail.formService({ apiKey: 'your-scoped-api-key' });
 ```
 
-Calling an authenticated method without an API key throws an error. The public `getForm` and `submitForm` methods work with or without a key.
+Calling an authenticated method without an API key throws an error. The public `getForm` and `submitForm` methods work with or without a key, except that submitting to a form that requires hCaptcha needs one: see [submitForm](api.md#submitformformid-formdata-attachments).
 
 The service targets production (`https://api.paubox.com/v1/forms`) by default. To point it at another environment, pass `{ baseURL }` or set the `FORMS_BASE_URL` environment variable (config wins over the env var):
 
